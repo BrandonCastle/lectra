@@ -1,0 +1,6 @@
+pandas
+scikit-learn
+joblib
+pymupdf
+google-genai
+python-dotenv

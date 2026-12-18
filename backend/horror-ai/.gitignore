@@ -1,0 +1,6 @@
+.env
+venv/
+__pycache__/
+.DS_Store
+books/
+data/analyzed_book.json
