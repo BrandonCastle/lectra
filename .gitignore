@@ -1,0 +1,20 @@
+# virtual environment
+venv/
+.venv/
+
+# local vector database (each person builds their own)
+db/
+
+# secrets
+.env
+*.key
+
+# books and lecture files (copyright, and too big)
+*.pdf
+
+# python
+__pycache__/
+*.pyc
+
+# editor
+.vscode/
