@@ -2,32 +2,42 @@ import json
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-with open("data/analyzed_book.json", encoding="utf-8") as file:
-    chunks = json.load(file)
 
-texts = [chunk["text"] for chunk in chunks]
+class BookRAG:
 
-vectorizer = TfidfVectorizer()
-document_vectors = vectorizer.fit_transform(texts)
+    def __init__(self, chunks):
+        self.chunks = chunks
 
+        texts = [chunk["text"] for chunk in chunks]
 
-def retrieve(question, top_k=5):
-    question_vector = vectorizer.transform([question])
+        self.vectorizer = TfidfVectorizer()
+        self.document_vectors = self.vectorizer.fit_transform(texts)
 
-    scores = cosine_similarity(
-        question_vector,
-        document_vectors
-    )[0]
+    def retrieve(self, question, top_k=5):
+        question_vector = self.vectorizer.transform([question])
 
-    indices = scores.argsort()[::-1][:top_k]
+        scores = cosine_similarity(
+            question_vector,
+            self.document_vectors
+        )[0]
 
-    return [chunks[i] for i in indices]
+        indices = scores.argsort()[::-1][:top_k]
+
+        return [
+            self.chunks[i]
+            for i in indices
+            if scores[i] > 0
+        ]
 
 
 if __name__ == "__main__":
-    question = input("Ask about the book: ")
-    results = retrieve(question)
+    with open("data/analyzed_book.json", encoding="utf-8") as file:
+        chunks = json.load(file)
 
-    for result in results:
+    rag = BookRAG(chunks)
+
+    question = input("Ask about the book: ")
+
+    for result in rag.retrieve(question):
         print("\nChunk:", result["chunk_id"])
         print(result["text"])

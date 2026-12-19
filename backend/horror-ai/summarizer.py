@@ -1,5 +1,5 @@
 from gemini_service import client
-from rag import chunks
+import json
 
 
 def summarize_batch(batch):
@@ -33,7 +33,7 @@ def summarize_batch(batch):
     return response.text
 
 
-def summarize_book(batch_size=60):
+def summarize_book(chunks, batch_size=60):
     summaries = []
 
     for i in range(0, len(chunks), batch_size):
@@ -73,12 +73,17 @@ def summarize_book(batch_size=60):
 
 
 if __name__ == "__main__":
-    summary = summarize_book()
+    with open("data/analyzed_book.json",
+              encoding="utf-8") as file:
+        chunks = json.load(file)
+
+    summary = summarize_book(chunks)
 
     print("\nFinal Book Summary:")
     print(summary)
 
-    with open("data/book_summary.txt", "w", encoding="utf-8") as file:
+    with open("data/book_summary.txt", "w",
+              encoding="utf-8") as file:
         file.write(summary)
 
     print("\nSummary saved successfully!")

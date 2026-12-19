@@ -1,7 +1,8 @@
 import os
+import json
 from dotenv import load_dotenv
 from google import genai
-from rag import retrieve
+from rag import BookRAG
 
 load_dotenv()
 
@@ -10,8 +11,11 @@ client = genai.Client(
 )
 
 
-def ask_book(question):
-    passages = retrieve(question, top_k=5)
+def ask_book(question, rag):
+    passages = rag.retrieve(question, top_k=5)
+
+    if not passages:
+        return "No relevant passages found in this book."
 
     context = "\n\n".join(
         f"Chunk {p['chunk_id']}:\n{p['text']}"
@@ -42,8 +46,14 @@ def ask_book(question):
 
 
 if __name__ == "__main__":
+    with open("data/analyzed_book.json",
+              encoding="utf-8") as file:
+        chunks = json.load(file)
+
+    rag = BookRAG(chunks)
+
     question = input("Ask about the book: ")
-    answer = ask_book(question)
+    answer = ask_book(question, rag)
 
     print("\nAI Answer:")
     print(answer)

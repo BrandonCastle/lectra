@@ -1,9 +1,11 @@
 import joblib
+from pathlib import Path
 
-content_model = joblib.load("models/content_type.joblib")
-importance_model = joblib.load("models/importance.joblib")
-horror_model = joblib.load("models/horror_type.joblib")
+MODEL_DIR = Path(__file__).resolve().parent / "models"
 
+content_model = joblib.load(MODEL_DIR / "content_type.joblib")
+importance_model = joblib.load(MODEL_DIR / "importance.joblib")
+horror_model = joblib.load(MODEL_DIR / "horror_type.joblib")
 
 def analyze_text(text):
     return {
