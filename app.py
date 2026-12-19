@@ -6,6 +6,17 @@ import fitz  # PyMuPDF
 import streamlit as st
 from google import genai
 from google.genai import errors, types
+import sys
+from pathlib import Path
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parent / "backend" / "horror-ai"
+
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+
+from predict import analyze_text
+from summarizer import summarize_book
 
 # reuse the helpers from ingest.py (keep ingest.py in the same folder)
 from ingest import chunk_text, describe_page, has_visuals
@@ -83,33 +94,56 @@ def ingest_pdf(data, book, start, end, use_vision, bar):
     end = min(end, len(doc))
     total = end - start + 1
     ids, docs, metas = [], [], []
+
     for n, p in enumerate(range(start, end + 1)):
         page = doc[p - 1]
+
         for i, c in enumerate(chunk_text(page.get_text())):
             ids.append(f"{book}-p{p}-t{i}")
             docs.append(c)
-            metas.append({"book": book, "page": p, "kind": "text"})
+
+            analysis = analyze_text(c)
+
+            metas.append({
+                "book": book,
+                "page": p,
+                "kind": "text",
+                **analysis
+            })
+
         if use_vision and has_visuals(page):
             try:
                 d = describe_page(client, page)
             except Exception:
                 d = "NONE"
+
             if d and d.upper() != "NONE":
                 ids.append(f"{book}-p{p}-fig")
                 docs.append("[Figure/formula description] " + d)
                 metas.append({"book": book, "page": p, "kind": "figure"})
+
         bar.progress((n + 1) / total)
+
     for i in range(0, len(docs), 100):
-        col.upsert(ids=ids[i:i + 100], documents=docs[i:i + 100], metadatas=metas[i:i + 100])
+        col.upsert(
+            ids=ids[i:i + 100],
+            documents=docs[i:i + 100],
+            metadatas=metas[i:i + 100]
+        )
+
+    doc.close()
     return len(docs)
 
 
 def show_sources(sources):
     with st.expander("Sources retrieved"):
-        for book_, page_, kind_, snippet in sources:
+        for book_, page_, kind_, snippet, metadata in sources:
             st.markdown(f"**{book_}, p.{page_}** ({kind_})")
             st.caption(snippet)
 
+            st.write("Content type:", metadata.get("content_type", "Unknown"))
+            st.write("Importance:", metadata.get("importance", "Unknown"))
+            st.write("Horror type:", metadata.get("horror_type", "Unknown"))
 
 st.set_page_config(page_title="Lectra", layout="wide")
 st.title("Lectra")
@@ -125,12 +159,12 @@ with st.sidebar:
         name = st.text_input("Book name (used in citations)", value=os.path.splitext(up.name)[0])
         st.caption(f"{n_pages} pages in this file")
         a = st.number_input("From page", 1, n_pages, 1)
-        b = st.number_input("To page", 1, n_pages, min(n_pages, 30))
+        b = st.number_input("To page", 1, n_pages, n_pages)
         vis = st.checkbox("Also read figures and formulas (slower, uses quota)")
         if st.button("Add to Lectra"):
             if b < a:
                 st.error("'To page' must be after 'From page'.")
-            elif b - a + 1 > MAX_UPLOAD_PAGES:
+            elif vis and b - a + 1 > MAX_UPLOAD_PAGES:
                 st.error(f"Please add at most {MAX_UPLOAD_PAGES} pages at a time.")
             elif not name.strip():
                 st.error("Give the book a name.")
@@ -199,7 +233,9 @@ with tab_ask:
             with st.spinner("Thinking..."):
                 answer = llm(f"Excerpts:\n{context}\n\nQuestion: {q}", rules, history)
             st.markdown(answer)
-            sources = [(m["book"], m["page"], m["kind"], d[:300]) for d, m in zip(docs, metas)]
+            sources = [ (m["book"], m["page"], m["kind"], d[:300], m)
+    for d, m in zip(docs, metas)
+]
             show_sources(sources)
 
         chat.append({"role": "user", "content": q})
@@ -214,22 +250,49 @@ with tab_ask:
 # ---------- Summary ----------
 with tab_sum:
     book = st.selectbox("Book", books, key="sum_book")
+
     c1, c2 = st.columns(2)
-    start = c1.number_input("From page", min_value=1, value=20, key="sum_a")
-    end = c2.number_input("To page", min_value=1, value=30, key="sum_b")
+
+    start = c1.number_input(
+        "From page", min_value=1, value=1, key="sum_a"
+    )
+
+    end = c2.number_input(
+        "To page", min_value=1, value=15, key="sum_b"
+    )
+
     if st.button("Summarize"):
-        text, truncated = get_pages(book, int(start), int(end))
-        if not text:
-            st.error("No content stored for that page range.")
+        res = col.get(
+            where={
+                "$and": [
+                    {"book": book},
+                    {"page": {"$gte": int(start)}},
+                    {"page": {"$lte": int(end)}}
+                ]
+            },
+            include=["documents", "metadatas"]
+        )
+
+        items = sorted(
+            zip(res["metadatas"], res["documents"]),
+            key=lambda x: x[0]["page"]
+        )
+
+        chunks = [
+            {
+                "chunk_id": i + 1,
+                "text": f"[{m['book']}, p.{m['page']}] {d}"
+            }
+            for i, (m, d) in enumerate(items)
+        ]
+
+        if not chunks:
+            st.error("No content found in this page range.")
         else:
-            if truncated:
-                st.warning("Range is long, so only the first part was used. Try fewer pages.")
-            with st.spinner("Summarizing..."):
-                out = llm(
-                    f"Excerpts:\n{text}\n\nWrite a clear study summary: key ideas as short "
-                    "bullets, then a list of key terms and formulas. Cite pages."
-                )
-            st.markdown(out)
+            with st.spinner("Summarizing book..."):
+                summary = summarize_book(chunks, batch_size=120)
+
+            st.markdown(summary)
 
 # ---------- Quiz ----------
 with tab_quiz:
