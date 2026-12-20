@@ -1,4 +1,5 @@
 import os
+import re
 import time
 
 import chromadb
@@ -76,6 +77,25 @@ def llm(user, rules=STRICT_RULES, history=None):
                     raise
     st.error("Gemini is busy or the free quota is used up. Wait a minute and try again.")
     st.stop()
+
+
+OPTION = r"(?:\*\*)?\(?{}[.)](?:\*\*)?\s"
+INLINE_OPTIONS = re.compile(
+    r"^(.*?)\s*" + r"\s+".join(f"({OPTION.format(x)}.*?)" for x in "ABCD") + r"\s*$"
+)
+OPTION_LINE = re.compile(r"^\s*(?:[-*]\s+)?(" + OPTION.format("[A-D]") + r".*)$")
+
+
+def format_quiz(text):
+    key = re.search(r"^[#*\s]*answer key", text, re.IGNORECASE | re.MULTILINE)
+    cut = key.start() if key else len(text)
+    out = []
+    for line in text[:cut].split("\n"):
+        inline = INLINE_OPTIONS.match(line)
+        for part in inline.groups() if inline else [line]:
+            option = OPTION_LINE.match(part)
+            out.append(f"\n{option.group(1).strip()}\n" if option else part)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)) + text[cut:]
 
 
 def get_pages(book, start, end):
@@ -309,8 +329,10 @@ with tab_quiz:
             with st.spinner("Writing questions..."):
                 out = llm(
                     f"Excerpts:\n{text}\n\nWrite {n} multiple-choice questions (options A-D) "
-                    "that can be answered ONLY from these excerpts. Put all questions first, "
+                    "that can be answered ONLY from these excerpts. "
+                    "Put each option on its own line, starting with A., B., C. or D. "
+                    "Put all questions first, "
                     "then an 'Answer key' section with the correct letter, a one-line "
                     "explanation, and the source (Book, p.N) for each."
                 )
-            st.markdown(out)
+            st.markdown(format_quiz(out))
