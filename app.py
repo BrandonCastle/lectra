@@ -322,14 +322,22 @@ with tab_sum:
 with tab_quiz:
     book = st.selectbox("Book", books, key="quiz_book")
     c1, c2, c3 = st.columns(3)
-    start = c1.number_input("From page", min_value=1, value=20, key="quiz_a")
-    end = c2.number_input("To page", min_value=1, value=30, key="quiz_b")
+    pages = [m["page"] for m in all_meta if m["book"] == book]
+    first, last = min(pages), max(pages)
+    range_key = f"{book}_{first}_{last}"
+    start = c1.number_input("From page", first, last, first, key=f"quiz_a_{range_key}")
+    end = c2.number_input("To page", first, last, last, key=f"quiz_b_{range_key}")
     n = c3.slider("Questions", 3, 10, 5)
     if st.button("Generate quiz"):
         text, truncated = get_pages(book, int(start), int(end))
         if not text:
             st.error("No content stored for that page range.")
         else:
+            if truncated:
+                st.warning(
+                    "That range is too long to use in full, so this quiz only covers the "
+                    "first part of it. Pick a smaller range to cover later pages."
+                )
             with st.spinner("Writing questions..."):
                 out = llm(
                     f"Excerpts:\n{text}\n\nWrite {n} multiple-choice questions (options A-D) "
