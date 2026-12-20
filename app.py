@@ -91,10 +91,14 @@ def format_quiz(text):
     cut = key.start() if key else len(text)
     out = []
     for line in text[:cut].split("\n"):
+        if re.fullmatch(r"\s*([-*_])\1{2,}\s*", line):
+            continue
         inline = INLINE_OPTIONS.match(line)
         for part in inline.groups() if inline else [line]:
             option = OPTION_LINE.match(part)
             out.append(f"\n{option.group(1).strip()}\n" if option else part)
+            if option and option.group(1).lstrip("*(").startswith("D"):
+                out.append("\n---\n")
     return re.sub(r"\n{3,}", "\n\n", "\n".join(out)) + text[cut:]
 
 
