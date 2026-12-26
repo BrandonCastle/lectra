@@ -125,9 +125,32 @@ def get_pages(book, start, end):
         include=["documents", "metadatas"],
     )
     items = sorted(zip(res["metadatas"], res["documents"]), key=lambda x: x[0]["page"])
-    text = "\n\n".join(f"[{m['book']}, p.{m['page']}] {d}" for m, d in teaching_chunks(items))
+    kept = teaching_chunks(items)
+    text = "\n\n".join(f"[{m['book']}, p.{m['page']}] {d}" for m, d in kept)
     truncated = len(text) > MAX_CONTEXT_CHARS
-    return text[:MAX_CONTEXT_CHARS], truncated
+    kept_ids = {id(i) for i in kept}
+    rows, pos = [], 0
+    for item in items:
+        m, d = item
+        if id(item) not in kept_ids:
+            status = "Left out (not useful)" if m.get("skip") else "Left out (book exercise)"
+        else:
+            length = len(f"[{m['book']}, p.{m['page']}] {d}")
+            if pos >= MAX_CONTEXT_CHARS:
+                status = "Not used (over the length limit)"
+            elif pos + length > MAX_CONTEXT_CHARS:
+                status = "Partly used (length limit)"
+            else:
+                status = "Used"
+            pos += length + 2
+        rows.append({
+            "Page": m["page"],
+            "Label": m.get("study_types", "unknown").replace("_", " "),
+            "Confidence": m.get("confidence"),
+            "Status": status,
+            "Text": d[:120].replace("\n", " ") + ("..." if len(d) > 120 else ""),
+        })
+    return text[:MAX_CONTEXT_CHARS], truncated, rows
 
 
 def ingest_pdf(data, book, start, end, use_vision, bar):
@@ -349,7 +372,7 @@ with tab_quiz:
     end = c2.number_input("To page", first, last, last, key=f"quiz_b_{range_key}")
     n = c3.slider("Questions", 3, 10, 5)
     if st.button("Generate quiz"):
-        text, truncated = get_pages(book, int(start), int(end))
+        text, truncated, rows = get_pages(book, int(start), int(end))
         if not text:
             st.error("No content stored for that page range.")
         else:
@@ -368,3 +391,14 @@ with tab_quiz:
                     "explanation, and the source (Book, p.N) for each."
                 )
             st.markdown(format_quiz(out))
+            with st.expander("Chunks behind this quiz (testing)"):
+                used = [r for r in rows if r["Status"].startswith(("Used", "Partly"))]
+                counts = {}
+                for r in used:
+                    for label in r["Label"].split(", "):
+                        counts[label] = counts.get(label, 0) + 1
+                st.write(
+                    f"{len(used)} of {len(rows)} chunks were sent to Gemini. Labels in the sent chunks: "
+                    + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+                )
+                st.dataframe(rows, hide_index=True)
