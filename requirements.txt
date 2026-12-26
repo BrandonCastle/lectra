@@ -1,4 +1,7 @@
 pymupdf
-chromadb
+chromadb==1.5.9
 google-genai
 streamlit
+python-dotenv
+joblib
+scikit-learn==1.6.1
