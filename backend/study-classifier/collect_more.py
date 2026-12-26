@@ -8,7 +8,7 @@ from pathlib import Path
 
 from lxml import etree, html
 
-from collect_data import BASE_DIR, MIN_TRAIN_PURITY, sample_book, save, tag
+from collect_data import BASE_DIR, MIN_TRAIN_PURITY, sample_book, save, save_test, tag
 
 PRESSBOOKS = "https://opentextbc.ca"
 PRESSBOOKS_TRAIN = [
@@ -188,7 +188,7 @@ def main():
 
     for name, pressbooks, pretext, purity in (
             ("train_more", PRESSBOOKS_TRAIN, PRETEXT_TRAIN, MIN_TRAIN_PURITY),
-            ("test_more", PRESSBOOKS_TEST, PRETEXT_TEST, 0)):
+            ("test", PRESSBOOKS_TEST, PRETEXT_TEST, 0)):
         rows = []
         modules = [(b, pressbooks_modules(b, args.sources)) for b in pressbooks]
         modules += [(r.split("/")[1], pretext_modules(r, args.sources)) for r in pretext]
@@ -196,7 +196,7 @@ def main():
             book_rows, found = sample_book(book, content, purity)
             rows += book_rows
             print(f"{name:10} {book:38} {found}")
-        save(name, rows)
+        save_test(rows) if name == "test" else save(name, rows)
 
 
 if __name__ == "__main__":

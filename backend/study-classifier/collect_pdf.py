@@ -9,13 +9,13 @@ from pathlib import Path
 import pymupdf
 
 from collect_data import (BASE_DIR, MERGED_LABELS, MIN_TRAIN_PURITY, chunk_text, download, most_rows,
-                          openstax_modules, save)
+                          openstax_modules, save, save_test)
 from collect_more import PRETEXT_TEST, download_pretext, pretext_modules
 
 TRAIN_PDFS = ["business-ethics", "introduction-sociology", "introductory-statistics-bundle",
               "college-physics-bundle", "introduction-business", "entrepreneurship"]
-TEST_PDFS = ["principles-marketing", "principles-finance", "introduction-philosophy"]
-NEW_TEST_PDFS = ["introduction-anthropology", "world-history", "ula"]
+TEST_PDFS = ["principles-marketing", "principles-finance", "introduction-philosophy",
+             "introduction-anthropology", "world-history", "ula"]
 PRETEXT_BOOKS = {"ula": PRETEXT_TEST[0]}
 PDF_SITE = "https://assets.openstax.org/oscms-prodcms/media/documents/"
 PDF_NAMES = {
@@ -107,8 +107,7 @@ def main():
             download(book, args.sources)
         if not (args.pdfs / f"{book}.pdf").exists():
             urllib.request.urlretrieve(name if name.startswith("http") else PDF_SITE + name, args.pdfs / f"{book}.pdf")
-    for name, books, purity in (("train_pdf", TRAIN_PDFS, MIN_TRAIN_PURITY), ("test_pdf", TEST_PDFS, 0),
-                                ("test_pdf_new", NEW_TEST_PDFS, 0)):
+    for name, books, purity in (("train_pdf", TRAIN_PDFS, MIN_TRAIN_PURITY), ("test", TEST_PDFS, 0)):
         rows = []
         with ProcessPoolExecutor(4) as pool:
             jobs = [pool.submit(collect_pdf, b, args.pdfs / f"{b}.pdf", args.sources, purity) for b in books]
@@ -116,7 +115,7 @@ def main():
                 book, book_rows, found, (first, index_page, pages) = job.result()
                 rows += book_rows
                 print(f"{book:32} content from page {first}, index from {index_page}, of {pages}: {found}")
-        save(name, rows)
+        save_test(rows) if name == "test" else save(name, rows)
 
 
 if __name__ == "__main__":

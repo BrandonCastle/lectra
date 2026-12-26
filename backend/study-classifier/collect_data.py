@@ -220,6 +220,29 @@ def save(name, rows):
     print(f"{name}: {len(rows)} chunks saved {dict(Counter(r[2] for r in rows))}\n")
 
 
+def text_key(text):
+    return re.sub(r"\W+", "", text.lower())
+
+
+def read_rows(path):
+    with open(path, encoding="utf-8", newline="") as file:
+        return list(csv.reader(file))[1:]
+
+
+def save_test(rows):
+    path = BASE_DIR / "data" / "test.csv"
+    sources = {(r[0], str(r[1]).startswith("pdf-")) for r in rows}
+    kept = [r for r in read_rows(path) if (r[0], str(r[1]).startswith("pdf-")) not in sources] if path.exists() else []
+    seen = {text_key(r[4]) for file in path.parent.glob("train*.csv") for r in read_rows(file)}
+    unique = []
+    for row in kept + rows:
+        key = text_key(row[4])
+        if key not in seen:
+            seen.add(key)
+            unique.append(row)
+    save("test", unique)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sources", type=Path, default=BASE_DIR / "sources")
@@ -234,7 +257,7 @@ def main():
             book_rows, found = sample_book(book, openstax_modules(book, args.sources), purity)
             rows += book_rows
             print(f"{name:5} {book:32} found {found}")
-        save(name, rows)
+        save(name, rows) if name == "train" else save_test(rows)
 
 
 if __name__ == "__main__":

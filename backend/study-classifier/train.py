@@ -72,9 +72,7 @@ def main():
     model = tfidf_model(best["C"]).fit(texts, y)
     metrics = {"train_chunks": len(train), "train_books": len(set(books)),
                "chosen": best, "cross_validation": results}
-    for name in ("test", "test_more", "test_pdf", "test_pdf_new"):
-        print(f"\n{name}.csv")
-        metrics[name] = evaluate(model, pd.read_csv(DATA_DIR / f"{name}.csv"))
+    metrics["test"] = evaluate(model, pd.read_csv(DATA_DIR / "test.csv"))
 
     MODEL_DIR.mkdir(exist_ok=True)
     joblib.dump(model, MODEL_DIR / "study_type.joblib", compress=3)
