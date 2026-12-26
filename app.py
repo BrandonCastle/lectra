@@ -3,6 +3,7 @@ import re
 import time
 
 import chromadb
+from chromadb.api.shared_system_client import SharedSystemClient
 import fitz  # PyMuPDF
 import streamlit as st
 from google import genai
@@ -30,8 +31,18 @@ MAX_UPLOAD_PAGES = 60
 MAX_HISTORY_MESSAGES = 8  # how many earlier messages the AI remembers
 
 client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-db = chromadb.PersistentClient(path="db")
-col = db.get_or_create_collection("books")
+
+
+@st.cache_resource(show_spinner=False)
+def open_books():
+    try:
+        return chromadb.PersistentClient(path="db").get_or_create_collection("books")
+    except Exception:
+        SharedSystemClient.clear_system_cache()
+        raise
+
+
+col = open_books()
 
 STRICT_RULES = (
     "You are a study assistant. Use ONLY the provided book excerpts. "
