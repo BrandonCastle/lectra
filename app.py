@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -66,7 +67,7 @@ EXPLAIN_RULES = (
 )
 
 
-def llm(user, rules=STRICT_RULES, history=None):
+def llm(user, rules=STRICT_RULES, history=None, schema=None):
     """history = list of (role, text) with role 'user' or 'model'."""
     contents = [
         types.Content(role=role, parts=[types.Part(text=text)])
@@ -79,7 +80,11 @@ def llm(user, rules=STRICT_RULES, history=None):
                 r = client.models.generate_content(
                     model=model,
                     contents=contents,
-                    config=types.GenerateContentConfig(system_instruction=rules),
+                    config=types.GenerateContentConfig(
+                        system_instruction=rules,
+                        response_mime_type="application/json" if schema else None,
+                        response_schema=schema,
+                    ),
                 )
                 return r.text or "No response. Try again."
             except errors.APIError as e:
@@ -91,27 +96,53 @@ def llm(user, rules=STRICT_RULES, history=None):
     st.stop()
 
 
-OPTION = r"(?:\*\*)?\(?{}[.)](?:\*\*)?\s"
-INLINE_OPTIONS = re.compile(
-    r"^(.*?)\s*" + r"\s+".join(f"({OPTION.format(x)}.*?)" for x in "ABCD") + r"\s*$"
-)
-OPTION_LINE = re.compile(r"^\s*(?:[-*]\s+)?(" + OPTION.format("[A-D]") + r".*)$")
+QUIZ_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {"questions": {"type": "ARRAY", "items": {
+        "type": "OBJECT",
+        "properties": {
+            "question": {"type": "STRING"},
+            "options": {"type": "ARRAY", "items": {"type": "STRING"}, "minItems": 4, "maxItems": 4},
+            "answer": {"type": "STRING", "enum": ["A", "B", "C", "D"]},
+            "explanation": {"type": "STRING"},
+            "source": {"type": "STRING"},
+        },
+        "required": ["question", "options", "answer", "explanation", "source"],
+    }}},
+    "required": ["questions"],
+}
 
 
-def format_quiz(text):
-    key = re.search(r"^[#*\s]*answer key", text, re.IGNORECASE | re.MULTILINE)
-    cut = key.start() if key else len(text)
-    out = []
-    for line in text[:cut].split("\n"):
-        if re.fullmatch(r"\s*([-*_])\1{2,}\s*", line):
+def answer_index(answer, options):
+    answer = str(answer).strip()
+    letter = re.fullmatch(r"\(?([A-Da-d])[.)]?", answer)
+    if letter:
+        return "ABCD".index(letter.group(1).upper())
+    matches = [i for i, o in enumerate(options) if o.strip().lower() == answer.lower()]
+    return matches[0] if matches else None
+
+
+def parse_quiz(text):
+    try:
+        data = json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()).strip())
+    except json.JSONDecodeError:
+        return []
+    items = data.get("questions", []) if isinstance(data, dict) else data
+    quiz = []
+    for q in items if isinstance(items, list) else []:
+        if not isinstance(q, dict):
             continue
-        inline = INLINE_OPTIONS.match(line)
-        for part in inline.groups() if inline else [line]:
-            option = OPTION_LINE.match(part)
-            out.append(f"\n{option.group(1).strip()}\n" if option else part)
-            if option and option.group(1).lstrip("*(").startswith("D"):
-                out.append("\n---\n")
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)) + text[cut:]
+        options = [re.sub(r"^\(?[A-D][.)]\s+", "", str(o)) for o in q.get("options", [])]
+        answer = answer_index(q.get("answer", ""), options)
+        if q.get("question") and len(options) == 4 and answer is not None:
+            quiz.append({
+                "question": str(q["question"]),
+                "options": options,
+                "answer": answer,
+                "explanation": str(q.get("explanation", "")),
+                "source": str(q.get("source", "")),
+            })
+    return quiz
 
 
 def teaching_chunks(items):
@@ -383,22 +414,69 @@ with tab_quiz:
                 )
             with st.spinner("Writing questions..."):
                 out = llm(
-                    f"Excerpts:\n{text}\n\nWrite {n} multiple-choice questions (options A-D) "
-                    "that can be answered ONLY from these excerpts. "
-                    "Put each option on its own line, starting with A., B., C. or D. "
-                    "Put all questions first, "
-                    "then an 'Answer key' section with the correct letter, a one-line "
-                    "explanation, and the source (Book, p.N) for each."
+                    f"Excerpts:\n{text}\n\nWrite {n} multiple-choice questions that can be "
+                    "answered ONLY from these excerpts. Each question has exactly four options "
+                    "and one correct answer, given as its letter A, B, C or D. "
+                    "Do not put letters in front of the options. Vary which letter is correct. "
+                    "The explanation is one sentence on why the answer is correct. "
+                    "The source is the book and page, like 'Book, p.N', taken from the "
+                    "[book, p.N] tag of the excerpt the answer comes from.",
+                    schema=QUIZ_SCHEMA,
                 )
-            st.markdown(format_quiz(out))
-            with st.expander("Chunks behind this quiz (testing)"):
-                used = [r for r in rows if r["Status"].startswith(("Used", "Partly"))]
-                counts = {}
-                for r in used:
-                    for label in r["Label"].split(", "):
-                        counts[label] = counts.get(label, 0) + 1
-                st.write(
-                    f"{len(used)} of {len(rows)} chunks were sent to Gemini. Labels in the sent chunks: "
-                    + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
-                )
-                st.dataframe(rows, hide_index=True)
+            quiz = parse_quiz(out)
+            if not quiz:
+                st.error("Gemini did not return a quiz in the expected format. Try again.")
+            else:
+                st.session_state.quiz = {
+                    "questions": quiz, "rows": rows, "checked": False,
+                    "id": time.time_ns(), "book": book,
+                }
+
+    qz = st.session_state.get("quiz")
+    if qz and qz["book"] == book:
+        qs, checked = qz["questions"], qz["checked"]
+        picks = []
+        for i, q in enumerate(qs):
+            pick = st.radio(
+                f"**{i + 1}. {q['question']}**",
+                range(4),
+                format_func=lambda k, q=q: f"{'ABCD'[k]}. {q['options'][k]}",
+                index=None,
+                key=f"quiz_{qz['id']}_{i}",
+                disabled=checked,
+            )
+            picks.append(pick)
+            if checked:
+                right = f"{'ABCD'[q['answer']]}. {q['options'][q['answer']]}"
+                note = f"{q['explanation']} ({q['source']})" if q["source"] else q["explanation"]
+                if pick == q["answer"]:
+                    st.success(f"Correct. {note}")
+                else:
+                    st.error(f"Correct answer: {right}. {note}")
+
+        if not checked:
+            done = sum(p is not None for p in picks)
+            if st.button("Check answers", type="primary", disabled=done < len(qs)):
+                qz["checked"] = True
+                st.rerun()
+            if done < len(qs):
+                st.caption(f"{done} of {len(qs)} answered. Answer every question to check.")
+        else:
+            score = sum(p == q["answer"] for p, q in zip(picks, qs))
+            st.subheader(f"Score: {score} / {len(qs)}")
+            if st.button("Try again"):
+                qz["checked"], qz["id"] = False, time.time_ns()
+                st.rerun()
+
+        with st.expander("Chunks behind this quiz (testing)"):
+            rows = qz["rows"]
+            used = [r for r in rows if r["Status"].startswith(("Used", "Partly"))]
+            counts = {}
+            for r in used:
+                for label in r["Label"].split(", "):
+                    counts[label] = counts.get(label, 0) + 1
+            st.write(
+                f"{len(used)} of {len(rows)} chunks were sent to Gemini. Labels in the sent chunks: "
+                + ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+            )
+            st.dataframe(rows, hide_index=True)
