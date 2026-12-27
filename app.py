@@ -150,6 +150,24 @@ def teaching_chunks(items):
     return [i for i in useful if i[0].get("study_types") != "question"] or useful or items
 
 
+def spread_evenly(parts, limit):
+    sizes = [len(p) + 2 for p in parts]
+    if sum(sizes) <= limit:
+        return list(range(len(parts)))
+
+    def pick(k):
+        return sorted({round(i * (len(parts) - 1) / max(k - 1, 1)) for i in range(k)})
+
+    low, high = 1, len(parts)
+    while low < high:
+        k = (low + high + 1) // 2
+        if sum(sizes[i] for i in pick(k)) <= limit:
+            low = k
+        else:
+            high = k - 1
+    return pick(low)
+
+
 def get_pages(book, start, end):
     res = col.get(
         where={"$and": [{"book": book}, {"page": {"$gte": start}}, {"page": {"$lte": end}}]},
@@ -157,23 +175,21 @@ def get_pages(book, start, end):
     )
     items = sorted(zip(res["metadatas"], res["documents"]), key=lambda x: x[0]["page"])
     kept = teaching_chunks(items)
-    text = "\n\n".join(f"[{m['book']}, p.{m['page']}] {d}" for m, d in kept)
-    truncated = len(text) > MAX_CONTEXT_CHARS
+    parts = [f"[{m['book']}, p.{m['page']}] {d}" for m, d in kept]
+    chosen = spread_evenly(parts, MAX_CONTEXT_CHARS)
+    text = "\n\n".join(parts[i] for i in chosen)
+    truncated = len(chosen) < len(parts)
     kept_ids = {id(i) for i in kept}
-    rows, pos = [], 0
+    used_ids = {id(kept[i]) for i in chosen}
+    rows = []
     for item in items:
         m, d = item
-        if id(item) not in kept_ids:
-            status = "Left out (not useful)" if m.get("skip") else "Left out (book exercise)"
+        if id(item) in used_ids:
+            status = "Used"
+        elif id(item) in kept_ids:
+            status = "Not used (length limit)"
         else:
-            length = len(f"[{m['book']}, p.{m['page']}] {d}")
-            if pos >= MAX_CONTEXT_CHARS:
-                status = "Not used (over the length limit)"
-            elif pos + length > MAX_CONTEXT_CHARS:
-                status = "Partly used (length limit)"
-            else:
-                status = "Used"
-            pos += length + 2
+            status = "Left out (not useful)" if m.get("skip") else "Left out (book exercise)"
         rows.append({
             "Page": m["page"],
             "Label": m.get("study_types", "unknown").replace("_", " "),
@@ -409,8 +425,8 @@ with tab_quiz:
         else:
             if truncated:
                 st.warning(
-                    "That range is too long to use in full, so this quiz only covers the "
-                    "first part of it. Pick a smaller range to cover later pages."
+                    "That range is long, so this quiz uses a sample of passages spread "
+                    "across all its pages. Pick a smaller range for a closer look."
                 )
             with st.spinner("Writing questions..."):
                 out = llm(
@@ -418,6 +434,8 @@ with tab_quiz:
                     "answered ONLY from these excerpts. Each question has exactly four options "
                     "and one correct answer, given as its letter A, B, C or D. "
                     "Do not put letters in front of the options. Vary which letter is correct. "
+                    "Spread the questions evenly over the excerpts, from the first page to the "
+                    "last, so every part of the range is tested. "
                     "The explanation is one sentence on why the answer is correct. "
                     "The source is the book and page, like 'Book, p.N', taken from the "
                     "[book, p.N] tag of the excerpt the answer comes from.",
@@ -470,7 +488,7 @@ with tab_quiz:
 
         with st.expander("Chunks behind this quiz (testing)"):
             rows = qz["rows"]
-            used = [r for r in rows if r["Status"].startswith(("Used", "Partly"))]
+            used = [r for r in rows if r["Status"] == "Used"]
             counts = {}
             for r in used:
                 for label in r["Label"].split(", "):
