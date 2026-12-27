@@ -3,7 +3,7 @@ from pathlib import Path
 import joblib
 
 SECOND_LABEL_CHANCE = 0.3
-SKIP_CHANCE = 0.6
+SKIP_CHANCE = 0.5
 
 model = joblib.load(Path(__file__).resolve().parent / "models" / "study_type.joblib")
 

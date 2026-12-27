@@ -33,11 +33,11 @@ Three ideas were tested and dropped: a `key_concept` label (only 20% found), a `
 ## How the app uses it
 
 - A passage keeps every label with a chance of 30% or more, so mixed passages can have two.
-- A passage is skipped in search, quizzes and summaries when "not useful" has a chance of 60% or more.
+- A passage is skipped in search, quizzes and summaries when "not useful" has a chance of 50% or more.
 - Passages labelled only `question` are also left out of quizzes and summaries.
 - If nothing else is left in the page range, the app uses what it has.
 
-On the test, the 60% rule skips 73% of the junk and 72 of 5,315 useful passages.
+On the test, the 50% rule skips 78% of the junk and 101 of 5,315 useful passages.
 
 ## Limits
 
