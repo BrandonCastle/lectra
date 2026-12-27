@@ -153,14 +153,21 @@ def get_pages(book, start, end):
     return text[:MAX_CONTEXT_CHARS], truncated, rows
 
 
-def ingest_pdf(data, book, start, end, use_vision, bar):
+def first_page_label(data):
+    label = fitz.open(stream=data, filetype="pdf")[0].get_label()
+    return int(label) if label.isdigit() and int(label) > 0 else 1
+
+
+def ingest_pdf(data, book, start, end, use_vision, bar, first_page=1):
     doc = fitz.open(stream=data, filetype="pdf")
     end = min(end, len(doc))
     total = end - start + 1
+    shift = first_page - 1
     ids, docs, metas = [], [], []
 
-    for n, p in enumerate(range(start, end + 1)):
-        page = doc[p - 1]
+    for n, file_page in enumerate(range(start, end + 1)):
+        page = doc[file_page - 1]
+        p = file_page + shift
 
         for i, c in enumerate(chunk_text(page.get_text())):
             ids.append(f"{book}-p{p}-t{i}")
@@ -190,7 +197,7 @@ def ingest_pdf(data, book, start, end, use_vision, bar):
 
     if docs:
         col.delete(where={"$and": [
-            {"book": book}, {"kind": "text"}, {"page": {"$gte": start}}, {"page": {"$lte": end}},
+            {"book": book}, {"kind": "text"}, {"page": {"$gte": start + shift}}, {"page": {"$lte": end + shift}},
         ]})
 
     for i in range(0, len(docs), 100):
@@ -225,8 +232,14 @@ with st.sidebar:
         n_pages = len(fitz.open(stream=data, filetype="pdf"))
         name = st.text_input("Book name (used in citations)", value=os.path.splitext(up.name)[0])
         st.caption(f"{n_pages} pages in this file")
-        a = st.number_input("From page", 1, n_pages, 1)
-        b = st.number_input("To page", 1, n_pages, n_pages)
+        first_page = st.number_input(
+            "Book page number of the file's first page", 1, 100000, first_page_label(data),
+            key=f"first_{up.name}_{n_pages}",
+            help="If this PDF is part of a book, e.g. book pages 20 to 50, enter 20 so "
+            "citations and page ranges use the book's page numbers.",
+        )
+        a = st.number_input("From page (in this file)", 1, n_pages, 1)
+        b = st.number_input("To page (in this file)", 1, n_pages, n_pages)
         vis = st.checkbox("Also read figures and formulas (slower, uses quota)")
         if st.button("Add to Lectra"):
             if b < a:
@@ -238,7 +251,7 @@ with st.sidebar:
             else:
                 bar = st.progress(0)
                 with st.spinner("Reading pages..."):
-                    n = ingest_pdf(data, name.strip(), int(a), int(b), vis, bar)
+                    n = ingest_pdf(data, name.strip(), int(a), int(b), vis, bar, int(first_page))
                 if n:
                     st.success(f"Added {n} chunks from '{name.strip()}'.")
                 else:
@@ -319,14 +332,13 @@ with tab_sum:
     book = st.selectbox("Book", books, key="sum_book")
 
     c1, c2 = st.columns(2)
+    pages = [m["page"] for m in all_meta if m["book"] == book]
+    first, last = min(pages), max(pages)
+    range_key = f"{book}_{first}_{last}"
+    st.caption(f"Stored pages for this book: {first} to {last}")
 
-    start = c1.number_input(
-        "From page", min_value=1, value=1, key="sum_a"
-    )
-
-    end = c2.number_input(
-        "To page", min_value=1, value=15, key="sum_b"
-    )
+    start = c1.number_input("From page", first, last, first, key=f"sum_a_{range_key}")
+    end = c2.number_input("To page", first, last, min(last, first + 14), key=f"sum_b_{range_key}")
 
     if st.button("Summarize"):
         res = col.get(
@@ -368,6 +380,7 @@ with tab_quiz:
     pages = [m["page"] for m in all_meta if m["book"] == book]
     first, last = min(pages), max(pages)
     range_key = f"{book}_{first}_{last}"
+    st.caption(f"Stored pages for this book: {first} to {last}")
     start = c1.number_input("From page", first, last, first, key=f"quiz_a_{range_key}")
     end = c2.number_input("To page", first, last, last, key=f"quiz_b_{range_key}")
     n = c3.slider("Questions", 3, 10, 5)
